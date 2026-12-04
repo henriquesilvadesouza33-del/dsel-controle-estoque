@@ -2,7 +2,7 @@ name: Manter Supabase ativo
 on:
   schedule:
     - cron: "0 12 */3 * *"   # a cada 3 dias, 9h de Brasilia
-  workflow_dispatch:          # permite rodar manualmente
+  workflow_dispatch:
 jobs:
   ping:
     runs-on: ubuntu-latest
@@ -19,8 +19,20 @@ jobs:
           P: ${{ secrets.SUPABASE_PASSWORD }}
           PORT: ${{ secrets.SUPABASE_PORT }}
         run: |
-          python -c "
-          import os, psycopg2
-          c = psycopg2.connect(host=os.environ['H'], dbname=os.environ['D'], user=os.environ['U'], password=os.environ['P'], port=os.environ['PORT'], sslmode='require')
-          cur = c.cursor(); cur.execute('SELECT COUNT(*) FROM estoque'); print('OK, registros:', cur.fetchone()[0]); c.close()
-          "
+          cat > ping.py <<'EOF'
+          import os, sys, psycopg2
+          def v(k):
+              return os.environ.get(k, "").strip().strip('"').strip("'").strip()
+          cfg = dict(host=v("H"), dbname=v("D"), user=v("U"), password=v("P"), port=v("PORT"))
+          for nome, k in [("SUPABASE_HOST","host"),("SUPABASE_DB","dbname"),("SUPABASE_USER","user"),("SUPABASE_PASSWORD","password"),("SUPABASE_PORT","port")]:
+              print(f"{nome}: {'OK' if cfg[k] else 'VAZIO!'}")
+          print("host termina com pooler.supabase.com?", cfg["host"].endswith("pooler.supabase.com"))
+          print("porta:", cfg["port"])
+          try:
+              c = psycopg2.connect(**cfg, sslmode="require", connect_timeout=15)
+              cur = c.cursor(); cur.execute("SELECT COUNT(*) FROM estoque")
+              print("OK, registros:", cur.fetchone()[0]); c.close()
+          except Exception as e:
+              print("ERRO:", e); sys.exit(1)
+          EOF
+          python ping.py
