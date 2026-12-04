@@ -1,7 +1,7 @@
 name: Manter Supabase ativo
 on:
   schedule:
-    - cron: "0 12 */3 * *"   # a cada 3 dias, 9h de Brasilia
+    - cron: "0 12 */2 * *"   # a cada 2 dias, 9h de Brasilia
   workflow_dispatch:
 jobs:
   ping:
@@ -10,29 +10,39 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install psycopg2-binary
-      - name: Consultar banco
-        env:
-          H: ${{ secrets.SUPABASE_HOST }}
-          D: ${{ secrets.SUPABASE_DB }}
-          U: ${{ secrets.SUPABASE_USER }}
-          P: ${{ secrets.SUPABASE_PASSWORD }}
-          PORT: ${{ secrets.SUPABASE_PORT }}
+      - run: pip install playwright && python -m playwright install --with-deps chromium
+      - name: Abrir o app
         run: |
-          cat > ping.py <<'EOF'
-          import os, sys, psycopg2
-          def v(k):
-              return os.environ.get(k, "").strip().strip('"').strip("'").strip()
-          cfg = dict(host=v("H"), dbname=v("D"), user=v("U"), password=v("P"), port=v("PORT"))
-          for nome, k in [("SUPABASE_HOST","host"),("SUPABASE_DB","dbname"),("SUPABASE_USER","user"),("SUPABASE_PASSWORD","password"),("SUPABASE_PORT","port")]:
-              print(f"{nome}: {'OK' if cfg[k] else 'VAZIO!'}")
-          print("host termina com pooler.supabase.com?", cfg["host"].endswith("pooler.supabase.com"))
-          print("porta:", cfg["port"])
-          try:
-              c = psycopg2.connect(**cfg, sslmode="require", connect_timeout=15)
-              cur = c.cursor(); cur.execute("SELECT COUNT(*) FROM estoque")
-              print("OK, registros:", cur.fetchone()[0]); c.close()
-          except Exception as e:
-              print("ERRO:", e); sys.exit(1)
+          cat > abrir.py <<'EOF'
+          from playwright.sync_api import sync_playwright
+          URL = "https://dsel-novacap-estoque.streamlit.app/"
+          def achou(pg, texto):
+              for f in pg.frames:
+                  try:
+                      if f.get_by_text(texto).count():
+                          return True
+                  except Exception:
+                      pass
+              return False
+          with sync_playwright() as p:
+              b = p.chromium.launch()
+              pg = b.new_page()
+              pg.goto(URL, timeout=120000)
+              pg.wait_for_timeout(15000)
+              btn = pg.get_by_role("button", name="get this app back up")
+              if btn.count():
+                  print("App estava dormindo, acordando...")
+                  btn.first.click()
+                  pg.wait_for_timeout(90000)
+              ok = False
+              for _ in range(6):
+                  if achou(pg, "Acesso DSEL"):
+                      ok = True
+                      break
+                  pg.wait_for_timeout(10000)
+              print("App abriu a tela de login:", ok)
+              b.close()
+              if not ok:
+                  raise SystemExit("App nao abriu a tela de login")
           EOF
-          python ping.py
+          python abrir.py
