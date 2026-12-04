@@ -11,6 +11,7 @@ import io
 import unicodedata
 import hashlib
 import secrets
+from contextlib import contextmanager
 from docx import Document
 from fpdf import FPDF
 try:
@@ -55,17 +56,54 @@ def rodape_henrique():
 
 
 # --- 2. BANCO DE DADOS (PostgreSQL / Supabase) ---
+def _diagnostico_conexao(erro):
+    """Traduz o erro do PostgreSQL em uma dica, sem mostrar a senha."""
+    m = str(erro).lower()
+    if "password authentication failed" in m:
+        return "Senha ou usuário do banco incorretos. Confira SUPABASE_USER (formato postgres.SEU_PROJETO) e SUPABASE_PASSWORD nos Secrets."
+    if "tenant or user not found" in m:
+        return "Usuário/projeto não encontrado no pooler. SUPABASE_USER deve ser 'postgres.<id-do-projeto>' e o host deve ser o da MESMA região do projeto."
+    if "could not translate host name" in m or "name or service not known" in m:
+        return "Host não encontrado. O projeto Supabase pode estar PAUSADO/excluído ou o SUPABASE_HOST está errado."
+    if "network is unreachable" in m or "cannot assign requested address" in m:
+        return "Host só tem IPv6 (conexão direta db.xxx.supabase.co). Use o host do Session Pooler (aws-0-...pooler.supabase.com)."
+    if "max client" in m or "too many" in m or "remaining connection slots" in m:
+        return "Limite de conexões do banco atingido. Reinicie o app (Manage app > Reboot) e aguarde 1 minuto."
+    if "timeout" in m or "timed out" in m:
+        return "Tempo esgotado ao conectar. O projeto Supabase pode estar pausado ou fora do ar."
+    return "Falha de conexão com o banco. Verifique se o projeto Supabase está ativo e os Secrets do Streamlit."
+
+
+@contextmanager
 def conectar():
     # Puxa as credenciais ocultas do painel do Streamlit Cloud de forma segura.
     # IMPORTANTE: use as credenciais do BANCO (Session Pooler), nao as API Keys.
-    return psycopg2.connect(
-        host=st.secrets["SUPABASE_HOST"],
-        dbname=st.secrets["SUPABASE_DB"],
-        user=st.secrets["SUPABASE_USER"],
-        password=st.secrets["SUPABASE_PASSWORD"],
-        port=st.secrets["SUPABASE_PORT"],
-        sslmode="require",
-    )
+    try:
+        conn = psycopg2.connect(
+            host=st.secrets["SUPABASE_HOST"],
+            dbname=st.secrets["SUPABASE_DB"],
+            user=st.secrets["SUPABASE_USER"],
+            password=st.secrets["SUPABASE_PASSWORD"],
+            port=st.secrets["SUPABASE_PORT"],
+            sslmode="require",
+            connect_timeout=10,
+        )
+    except KeyError as e:
+        st.error(f"Secret ausente no Streamlit Cloud: {e}. Vá em Manage app > Settings > Secrets.")
+        st.stop()
+    except psycopg2.OperationalError as e:
+        print("ERRO DE CONEXAO:", e)  # aparece nos logs (Manage app)
+        st.error("Não foi possível conectar ao banco de dados.")
+        st.info(_diagnostico_conexao(e))
+        st.stop()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()  # sempre fecha, evita estourar o limite de conexoes
 
 
 def executar(sql, params=None):
