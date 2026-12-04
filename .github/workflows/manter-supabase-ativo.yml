@@ -1,0 +1,26 @@
+name: Manter Supabase ativo
+on:
+  schedule:
+    - cron: "0 12 */3 * *"   # a cada 3 dias, 9h de Brasilia
+  workflow_dispatch:          # permite rodar manualmente
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install psycopg2-binary
+      - name: Consultar banco
+        env:
+          H: ${{ secrets.SUPABASE_HOST }}
+          D: ${{ secrets.SUPABASE_DB }}
+          U: ${{ secrets.SUPABASE_USER }}
+          P: ${{ secrets.SUPABASE_PASSWORD }}
+          PORT: ${{ secrets.SUPABASE_PORT }}
+        run: |
+          python -c "
+          import os, psycopg2
+          c = psycopg2.connect(host=os.environ['H'], dbname=os.environ['D'], user=os.environ['U'], password=os.environ['P'], port=os.environ['PORT'], sslmode='require')
+          cur = c.cursor(); cur.execute('SELECT COUNT(*) FROM estoque'); print('OK, registros:', cur.fetchone()[0]); c.close()
+          "
